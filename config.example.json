@@ -4,6 +4,7 @@
     "/absolute/path/to/master_index-new.md"
   ],
   "thumbnail_dir": "/absolute/path/to/thumbnails",
+  "offline_gallery_dir": "",
   "db_path": "catalog.db",
   "field_weights": {
     "product_name": 3.0,

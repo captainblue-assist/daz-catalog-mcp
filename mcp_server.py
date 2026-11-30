@@ -8,6 +8,9 @@ Exposes the catalog SQLite database to LLMs via Model Context Protocol (stdio):
     get_item(id? | sku+vendor? | filename?) -> full detail for one item
     list_categories()                     -> categories with counts
     stats()                               -> library totals by vendor/category
+    list_exceptions(status?, reason?)     -> scrape-failure backlog needing attention
+    set_exception(filename, ...)          -> record/resolve a backlog entry (override,
+                                              skip, link) so batch runs handle it
 
 Reuses all parsing/scoring logic from import_catalog.py (single source of truth).
 
@@ -248,6 +251,98 @@ def stats() -> dict:
     finally:
         conn.close()
     return {"total": total, "by_vendor": vendors, "by_category": categories}
+
+
+@mcp.tool()
+def list_exceptions(
+    status: str = "unresolved",
+    reason: str | None = None,
+) -> dict:
+    """List the scrape-exception backlog: thumbnail files that failed to be
+    cataloged or were set aside for manual resolution.
+
+    Use this to find items needing a vendor/SKU (e.g. filenames without one),
+    delisted products, or anything else the scraper could not handle.
+
+    Args:
+        status: 'unresolved' (default — needs attention), 'skip', 'resolved',
+            or 'any'.
+        reason: Optional failure_reason filter: 'web_scrape_failed',
+            'unparseable_filename', 'llm_call_failed', 'llm_output_unparseable'.
+
+    Returns:
+        {"count": n, "exceptions": [{filename, status, failure_reason,
+        vendor_override, sku_override, linked_to, note, updated_at}, ...]}
+        Resolve an entry with set_exception(filename, vendor_override=...,
+        sku_override=...) then re-run the scraper on that file.
+    """
+    cfg = _cfg()
+    conn = _connect(cfg)
+    try:
+        sql, params = "SELECT * FROM exceptions", []
+        st = (status or "unresolved").strip().lower()
+        if st != "any":
+            if st not in ("unresolved", "skip", "resolved"):
+                return {"error": f"Unknown status '{status}' (use unresolved/skip/resolved/any)."}
+            sql += " WHERE status = ?"
+            params.append(st)
+        if reason:
+            sql += ((" AND " if st != "any" else " WHERE ") + "failure_reason = ?")
+            params.append(reason)
+        sql += " ORDER BY failure_reason, filename"
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+    return {"count": len(rows), "exceptions": rows}
+
+
+@mcp.tool()
+def set_exception(
+    filename: str,
+    status: str | None = None,
+    failure_reason: str | None = None,
+    vendor_override: str | None = None,
+    sku_override: str | None = None,
+    linked_to: str | None = None,
+    note: str | None = None,
+) -> dict:
+    """Create or update an exception-backlog entry for a thumbnail filename.
+
+    Only the fields you provide are changed; others are left as-is. Typical use:
+      - Supply the real vendor/SKU for a file whose name cannot be parsed:
+        set_exception("BS_Love_Bite...jpg", vendor_override="DAZ",
+        sku_override="12345") — then re-run the scraper on that file.
+      - Mark a delisted/unwanted file so batch runs stop retrying it:
+        set_exception(filename, status="skip", note="delisted").
+      - Link a duplicate/variant to an existing catalog item:
+        set_exception(filename, linked_to="<existing filename>",
+        status="resolved").
+
+    Args:
+        filename: Thumbnail filename exactly as in the library folder.
+        status: 'unresolved' | 'skip' | 'resolved'.
+        vendor_override / sku_override: Vendor ("DAZ"/"RENDEROTICA") and SKU to
+            use instead of parsing the filename.
+        linked_to: Filename of an existing items-table entry this file duplicates.
+        note: Freeform annotation (e.g. "delisted 2024", "user content").
+
+    Returns:
+        {"ok": true, "filename": ...} or {"error": ...}
+    """
+    cfg = _cfg()
+    conn = _connect(cfg)
+    try:
+        ic.set_exception(
+            conn, filename, status=status, failure_reason=failure_reason,
+            vendor_override=vendor_override, sku_override=sku_override,
+            linked_to=linked_to, note=note,
+        )
+        conn.commit()
+    except ValueError as e:
+        return {"error": str(e)}
+    finally:
+        conn.close()
+    return {"ok": True, "filename": filename}
 
 
 if __name__ == "__main__":

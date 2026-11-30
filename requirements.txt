@@ -7,6 +7,7 @@
 requests>=2.31
 beautifulsoup4>=4.12
 openai>=1.0            # OpenAI-compatible client for LM Studio / local vision models
+Pillow>=10.0           # image validation + downscaling before LLM encoding
 
 # Phase 2 (MCP server)
 mcp>=1.0               # Model Context Protocol Python SDK (server supports both 1.x FastMCP and 2.x MCPServer)

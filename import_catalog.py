@@ -287,6 +287,20 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS idx_items_vendor_sku ON items(vendor, sku);
 CREATE INDEX IF NOT EXISTS idx_items_classification ON items(classification);
+
+-- Exception backlog: files that failed scraping or were set aside for manual
+-- resolution. status: 'unresolved' (needs attention) | 'skip' (batch runs stop
+-- retrying it, e.g. delisted / user content) | 'resolved' (handled).
+CREATE TABLE IF NOT EXISTS exceptions (
+    filename TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'unresolved',
+    failure_reason TEXT,
+    vendor_override TEXT,
+    sku_override TEXT,
+    linked_to TEXT,
+    note TEXT,
+    updated_at TIMESTAMP
+);
 """
 
 # metadata_model is NULL for markdown-imported rows (the model that generated
@@ -317,6 +331,57 @@ def upsert_item(conn, item):
         f"ON CONFLICT(filename) DO UPDATE SET {updates}, updated_at=excluded.updated_at"
     )
     conn.execute(sql, vals)
+
+
+# --------------------------------------------------------------------------- #
+# Exception backlog (failed / set-aside files)
+# --------------------------------------------------------------------------- #
+
+EXCEPTION_STATUSES = ("unresolved", "skip", "resolved")
+
+
+def load_exceptions(conn):
+    """All exception rows as {filename: row-dict}."""
+    return {r["filename"]: dict(r) for r in conn.execute("SELECT * FROM exceptions")}
+
+
+def record_failure(conn, filename, reason):
+    """Record a scrape failure without clobbering user-set resolution fields.
+
+    New files get an 'unresolved' row; existing unresolved rows refresh their
+    reason/timestamp; skip/resolved rows and any set overrides are left alone.
+    """
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT INTO exceptions (filename, status, failure_reason, updated_at) "
+        "VALUES (?, 'unresolved', ?, ?) "
+        "ON CONFLICT(filename) DO UPDATE SET "
+        "failure_reason=excluded.failure_reason, updated_at=excluded.updated_at "
+        "WHERE exceptions.status = 'unresolved'",
+        (filename, reason, now),
+    )
+
+
+def set_exception(conn, filename, status=None, failure_reason=None, vendor_override=None,
+                  sku_override=None, linked_to=None, note=None):
+    """Create or update an exception row, setting only the provided fields."""
+    if status is not None and status not in EXCEPTION_STATUSES:
+        raise ValueError(f"status must be one of {EXCEPTION_STATUSES}")
+    sets = {}
+    for col, val in (("status", status), ("failure_reason", failure_reason),
+                     ("vendor_override", vendor_override), ("sku_override", sku_override),
+                     ("linked_to", linked_to), ("note", note)):
+        if val is not None:
+            sets[col] = val
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    cols = ["filename", "updated_at"] + list(sets)
+    vals = [filename, now] + list(sets.values())
+    updates = ", ".join(f"{c}=excluded.{c}" for c in sets) or "updated_at=excluded.updated_at"
+    conn.execute(
+        f"INSERT INTO exceptions ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "
+        f"ON CONFLICT(filename) DO UPDATE SET {updates}, updated_at=excluded.updated_at",
+        vals,
+    )
 
 
 def run_import(cfg):
