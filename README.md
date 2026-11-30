@@ -9,7 +9,7 @@ Two-step lookup exposed over MCP:
 1. `search(keywords[], category?, limit?)` - OR across keywords, ranked by relevance. Returns a compact list of matches.
 2. `get_item(id | sku+vendor)` - full detail for one item (description, attributes, visual summary, thumbnail path, product URL).
 
-Plus helpers: `list_categories`, `stats`.
+Plus helpers: `list_categories`, `stats`, and the exception-backlog pair `list_exceptions` / `set_exception` (see below).
 
 ## Example
 
@@ -88,7 +88,7 @@ Genesis 8 figures throughout for compatibility: **Sacrament/Mortis cathedral** �
 
 The server reads `config.json` from its own directory, so it works regardless of the client's working directory. Set the `DAZ_CATALOG_CONFIG` environment variable to point at a different config.
 
-Tools: `search`, `get_item`, `list_categories`, `stats` (see SPEC.md §6).
+Tools: `search`, `get_item`, `list_categories`, `stats`, `list_exceptions`, `set_exception` (see SPEC.md §6).
 
 ## Re-scraping with a vision model (Phase 3)
 
@@ -119,6 +119,35 @@ python scraper.py --limit 5
 - **Logging:** writes to `scraping_process.log` (gitignored) and the console; on any failure it lists which items failed and how to retry them.
 
 > Note: re-running the markdown importer (`import_catalog.py import`) after a scraper run resets those rows' `metadata_model` back to NULL, since the model that wrote the original index files is unknown. Scrape again if you want provenance recorded.
+
+### Exception backlog
+Files the scraper can't catalog (delisted/legacy products, filenames without a parseable vendor/SKU, LLM failures) are tracked in an `exceptions` table instead of failing silently or being retried forever on every run:
+
+```bash
+# list the backlog (default: unresolved only; grouped by failure reason)
+python scraper.py --report [--status any] [--reason unparseable_filename]
+```
+
+Each row is keyed on the original thumbnail filename and carries a `status` (`unresolved` / `skip` / `resolved`), a stable `failure_reason`, optional `vendor_override` / `sku_override`, an informational `linked_to`, and a freeform `note`. Resolution loop:
+
+1. Find the entry — `scraper.py --report` or the `list_exceptions` MCP tool.
+2. Record what you know — `set_exception(filename, vendor_override="DAZ", sku_override="12345")` (MCP tool), or mark it `status="skip"` with a note if it's delisted/unwanted, or link a duplicate via `linked_to`.
+3. Re-run just that file: `python scraper.py --only <filename>` — overrides take precedence over filename parsing; on success the row is marked `resolved` automatically.
+
+Rows marked `skip` are excluded from incremental and `--retry-log` runs (an explicit `--only` still attempts them). Failures recorded by the scraper never clobber user-set fields. See SPEC.md §3 for the full table layout.
+
+### Offline galleries (delisted / unscrapeable products)
+When a product page is gone from the store (DAZ redirects unknown SKUs to the homepage), the web step fails and no entry can be created. For those, drop manual material into an **offline gallery** folder named after the thumbnail filename's stem:
+
+```text
+manual_galleries/
+  DAZ_3D_104102_HDRI_Starter_Pack/
+    description.txt   # optional — product description text (used as web context)
+    scene-1.jpg       # any number of .jpg/.jpeg/.png images
+    scene-2.png
+```
+
+When the folder exists, that file is processed **fully offline** — no network call: `description.txt` becomes the description context and the folder's images are the gallery (falling back to the local thumbnail if the folder has none). Default location is `manual_galleries/` next to `scraper.py`; override with `offline_gallery_dir` in `config.json`. Then run `python scraper.py --only <filename>` as usual; on success the exception row is marked `resolved` automatically.
 
 ## Status / phases
 - Phase 0 - Spec & decisions (done)
