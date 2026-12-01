@@ -2,6 +2,11 @@
 
 A queryable catalog of DAZ / Renderotica 3D content: SQLite DB + MCP server + a re-scrape pipeline that refreshes metadata via vendor web pages and a local vision LLM. Full design lives in `SPEC.md`; usage in `README.md`. Read those before non-trivial changes.
 
+## Adapting this file for your own setup
+This tool is meant to be self-hosted against *your* DAZ / Renderotica library, so parts of this file describe the local deployment rather than the tool itself. If you are adopting this repo:
+- **Update to match your configuration:** the **Environment** section (venv path — `.venv/bin/python` on Linux/macOS; `config.json` values such as `thumbnail_dir`, `lm_studio_url`, `model_name`; where generated artifacts live), the run-time figures in **Scraper operations** (they scale with library size), and the account/branch conventions in **Git workflow**.
+- **Keep as-is:** the **Design decisions that must not drift** section — it describes how the tool works and applies to every deployment.
+
 ## Project shape (single source of truth)
 
 - **`import_catalog.py`** — owns the DB schema (`SCHEMA`, auto-migrated by `get_conn` via `CREATE TABLE IF NOT EXISTS`), markdown import, normalization, search scoring, and the exception-backlog helpers (`load_exceptions`, `record_failure`, `set_exception`). CLI: `import | search | show`.
