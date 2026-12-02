@@ -64,7 +64,7 @@ Genesis 8 figures throughout for compatibility: **Sacrament/Mortis cathedral** �
 | mcp_server.py | Phase 2 - MCP server exposing the tools above |
 | scraper.py | Phase 3 - re-scrapes vendor pages + a local vision LLM and upserts refreshed metadata (idempotent, keyed on filename) |
 | config.example.json | Template config (copy to config.json) |
-| requirements.txt | Python dependencies (mcp, requests, beautifulsoup4, openai) |
+| requirements.txt | Python dependencies (Pillow, mcp, requests, beautifulsoup4, openai) |
 | catalog.db | Generated SQLite database (not committed) |
 
 ## Getting started
@@ -116,7 +116,7 @@ python scraper.py --limit 5
 
 - **Model / API:** pass `--model <id>` and/or `--url <base-url>`, or set `model_name` and `lm_studio_url` in `config.json`.
 - **Modes:** default is *incremental* (skip filenames already present); `--force` reprocesses all; `--only FILE…` targets specific files; `--retry-log PATH` retries a previous run's failures. Progress commits per item, so an interrupted run resumes cleanly.
-- **Logging:** writes to `scraping_process.log` (gitignored) and the console; on any failure it lists which items failed and how to retry them.
+- **Logging:** writes to `scraping_process.log` (gitignored) and the console; on any failure it lists which items failed and how to retry them. The log is append-mode across runs, so `--retry-log` picks up FAILED lines from *all* past runs — already-fixed files may be re-scraped (harmless: the upsert is idempotent). Delete or rotate the log between campaigns if you want a clean retry set.
 
 > Note: re-running the markdown importer (`import_catalog.py import`) after a scraper run resets those rows' `metadata_model` back to NULL, since the model that wrote the original index files is unknown. Scrape again if you want provenance recorded.
 

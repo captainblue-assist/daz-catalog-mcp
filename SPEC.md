@@ -76,14 +76,14 @@ Tracks thumbnail files the scraper could not catalog (or that were set aside for
 |---|---|---|
 | `filename` | TEXT PK | Original thumbnail filename (same key convention as `items.filename`). |
 | `status` | TEXT | `unresolved` (needs attention) / `skip` (stop retrying — e.g. delisted or unwanted) / `resolved`. |
-| `failure_reason` | TEXT | Stable code: `web_scrape_failed`, `unparseable_filename`, `llm_call_failed`, `llm_output_unparseable`. |
+| `failure_reason` | TEXT | Stable code: `web_scrape_failed`, `unparseable_filename`, `llm_call_failed`, `llm_output_unparseable`, `processing_error` (unexpected exception while processing the file). |
 | `vendor_override` | TEXT NULL | Vendor to use instead of parsing the filename (`DAZ` / `RENDEROTICA`). |
 | `sku_override` | TEXT NULL | SKU to use instead of parsing the filename. |
 | `linked_to` | TEXT NULL | Filename of an existing `items` row this file duplicates/relates to (informational). |
 | `note` | TEXT NULL | Freeform annotation ("delisted 2024", "user content"). |
 | `updated_at` | TIMESTAMP | Last change. |
 
-**Workflow.** The scraper records a failure here automatically for every failed file — but never clobbers user-set fields: new rows are inserted as `unresolved`, and re-failures only refresh `failure_reason`/`updated_at` on still-`unresolved` rows. When a filename is later cataloged successfully, its row is marked `resolved`. To resolve an entry, set `vendor_override`/`sku_override` (or annotate with `linked_to`) via the `set_exception` MCP tool or `import_catalog.set_exception()`, then re-run with `--only <filename>`. Incremental and `--retry-log` runs skip rows marked `skip`; an explicit `--only` still attempts the file. For unparseable filenames with overrides set, the product name falls back to the filename stem (underscores → spaces).
+**Workflow.** The scraper records a failure here automatically for every failed file — but never clobbers user-set fields: new rows are inserted as `unresolved`, and re-failures only refresh `failure_reason`/`updated_at` on still-`unresolved` rows. When a filename is later cataloged successfully, its row is marked `resolved`. To resolve an entry, set `vendor_override`/`sku_override` (or annotate with `linked_to`) via the `set_exception` MCP tool or `import_catalog.set_exception()`, then re-run with `--only <filename>`. Incremental and `--retry-log` runs skip rows marked `skip`; an explicit `--only` still attempts the file. For unparseable filenames with overrides set, the product name falls back to the filename stem (underscores → spaces). A failure on an already-`resolved` file records nothing — no new backlog row is created and the existing `items` row is left as-is (a transient error or post-scrape delisting should not clobber good data); the only trace is the FAILED line in the run log.
 
 ### 3.1 Normalization rules (importer)
 The LLM JSON is inconsistent in shape, so the importer must be tolerant:
@@ -193,6 +193,7 @@ The scrape-failure backlog needing attention — e.g. filenames without a parsea
 ```jsonc
 { "filename": "BS_Love_Bite...jpg",   // required; only provided fields change
   "status": "skip",                    // unresolved | skip | resolved
+  "failure_reason": "web_scrape_failed",
   "vendor_override": "DAZ",
   "sku_override": "12345",
   "linked_to": "<existing filename>",
