@@ -58,6 +58,8 @@ Genesis 8 figures throughout for compatibility: **Sacrament/Mortis cathedral** â
 | File | Purpose |
 |---|---|
 | SPEC.md | Full design spec + development phases |
+| AGENTS.md | Briefing for AI agents working on this repo (committed; deployment-agnostic) |
+| local.md.example | Template to copy to a gitignored `local.md` with your machine-specific agent notes (venv, LLM endpoint, git rules) |
 | import_catalog.py | Phase 1 - parses the markdown index, normalizes metadata, upserts into SQLite; includes a CLI search for validation |
 | mcp_server.py | Phase 2 - MCP server exposing the tools above |
 | config.example.json | Template config (copy to config.json) |
@@ -68,6 +70,7 @@ Genesis 8 figures throughout for compatibility: **Sacrament/Mortis cathedral** â
 2. Run the importer: `python import_catalog.py import`
 3. Validate search from the CLI: `python import_catalog.py search "bride wedding zombie" --category Clothes`
 4. Inspect one item (by id, filename, or SKU): `python import_catalog.py show 55815`
+5. *(Optional)* If you work with AI agents on this repo: copy `local.md.example` to `local.md` and fill in your machine-specific details (venv path, LLM endpoint, git conventions). `AGENTS.md` tells agents to read it before any environment or git work; it's gitignored so personal config never gets committed.
 
 ## Registering the MCP server (Phase 2)
 `mcp_server.py` speaks MCP over stdio and reuses the importer's config/scoring code.
