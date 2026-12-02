@@ -2,10 +2,9 @@
 
 A queryable catalog of DAZ / Renderotica 3D content: SQLite DB + MCP server + a re-scrape pipeline that refreshes metadata via vendor web pages and a local vision LLM. Full design lives in `SPEC.md`; usage in `README.md`. Read those before non-trivial changes.
 
-## Adapting this file for your own setup
-This tool is meant to be self-hosted against *your* DAZ / Renderotica library, so parts of this file describe the local deployment rather than the tool itself. If you are adopting this repo:
-- **Update to match your configuration:** the **Environment** section (venv path — `.venv/bin/python` on Linux/macOS; `config.json` values such as `thumbnail_dir`, `lm_studio_url`, `model_name`; where generated artifacts live), the run-time figures in **Scraper operations** (they scale with library size), and the account/branch conventions in **Git workflow**.
-- **Keep as-is:** the **Design decisions that must not drift** section — it describes how the tool works and applies to every deployment.
+## Local configuration (`local.md`)
+
+Before doing any environment setup or git/GitHub work, check for `local.md` in the repo root. If present, read it: it holds machine-specific configuration (venv path, config values, LLM endpoint) and local workflow rules that supplement this file. It is gitignored by design — if it's absent, proceed with the defaults above.
 
 ## Project shape (single source of truth)
 
@@ -14,14 +13,6 @@ This tool is meant to be self-hosted against *your* DAZ / Renderotica library, s
 - **`mcp_server.py`** — stdio MCP server: `search`, `get_item`, `list_categories`, `stats`, `list_exceptions`, `set_exception`. Also reuses `import_catalog.py`.
 
 When adding a config key, update both `config.json` (local) and `config.example.json` (committed).
-
-## Environment (this machine)
-
-- Always use the project venv: `.venv\Scripts\python.exe` — Pillow, mcp SDK and scraper deps live there.
-- `config.json` is local-only with machine-specific paths (gitignored); never commit it.
-- The vision LLM is LM Studio via an OpenAI-compatible API; URL + model id come from `config.json` (`lm_studio_url`, `model_name`).
-- The thumbnail directory is huge and slow to enumerate — check specific files by path, don't list the folder.
-- Generated/local artifacts: `catalog.db` and `*.log` are gitignored; `manual_galleries/` holds local offline-gallery content (untracked).
 
 ## Design decisions that must not drift
 
@@ -34,12 +25,6 @@ When adding a config key, update both `config.json` (local) and `config.example.
 
 ## Scraper operations
 
-- A full incremental run over ~4,600 files takes ~75 s when most are already in the DB; each new item costs a web scrape + vision LLM time (minutes with large galleries).
-- Verify changes cheaply before any full scrape: import test (`.venv\Scripts\python.exe -c "import scraper, import_catalog"`), `scraper.py --report`, and a small `--only <file>` run.
+- A full incremental run is fast when most files are already in the DB (tens of seconds for a few thousand files); each *new* item costs a web scrape + vision LLM call, so minutes per item on large galleries.
+- Verify changes cheaply before any full scrape: an import test (`<venv-python> -c "import scraper, import_catalog"` — use the project's venv interpreter, see `local.md`), `scraper.py --report`, and a small `--only <file>` run.
 - Delisted products can be cataloged fully offline from `manual_galleries/<filename-stem>/` (images + optional `description.txt`; override location with `offline_gallery_dir`). See README "Offline galleries".
-
-## Git workflow
-
-- Prefix new branch names with `bionic/`.
-- Two GitHub accounts are in play: pushes go out under the LLM-assist account (`captainblue-assist`, the repo owner); the human's personal account does approvals/merges. The repo requires approval from someone other than the last pusher, so **do not attempt to merge your own PRs** — open the PR and let the user merge it.
-- Keep commits scoped (code vs docs) with clear messages; verify pushed files are byte-exact against the local working copy before reporting done.
