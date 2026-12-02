@@ -268,7 +268,8 @@ def list_exceptions(
         status: 'unresolved' (default — needs attention), 'skip', 'resolved',
             or 'any'.
         reason: Optional failure_reason filter: 'web_scrape_failed',
-            'unparseable_filename', 'llm_call_failed', 'llm_output_unparseable'.
+            'unparseable_filename', 'llm_call_failed', 'llm_output_unparseable',
+            'processing_error'.
 
     Returns:
         {"count": n, "exceptions": [{filename, status, failure_reason,
