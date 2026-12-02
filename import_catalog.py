@@ -88,6 +88,8 @@ def load_config(path="config.json"):
     cfg["sources"] = [resolve(s) for s in cfg.get("sources", [])]
     cfg["thumbnail_dir"] = resolve(cfg.get("thumbnail_dir", ""))
     cfg["db_path"] = resolve(cfg.get("db_path", "catalog.db"))
+    # A relative offline_gallery_dir resolves against the config dir, like the other paths.
+    cfg["offline_gallery_dir"] = resolve(cfg.get("offline_gallery_dir", ""))
 
     weights = dict(DEFAULT_WEIGHTS)
     weights.update(cfg.get("field_weights", {}))

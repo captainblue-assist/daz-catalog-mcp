@@ -107,6 +107,7 @@ REASON_UNPARSEABLE = "unparseable_filename"
 REASON_WEB = "web_scrape_failed"
 REASON_LLM_CALL = "llm_call_failed"
 REASON_LLM_JSON = "llm_output_unparseable"
+REASON_PROCESSING = "processing_error"
 
 
 def extract_failed_filenames(log_path):
@@ -137,12 +138,16 @@ def parse_filename(filename):
     parts = name_part.split("_")
 
     if name_part.startswith("DAZ_3D"):
+        if len(parts) < 3:  # e.g. DAZ_3D.jpg - no SKU part present
+            return None, None, None
         vendor = "DAZ"
         sku = parts[2]  # index 2 is the number
         product_name = " ".join(parts[3:]).replace("_", " ")
         return vendor, sku, product_name
 
     elif name_part.startswith("Renderotica"):
+        if len(parts) < 2:  # e.g. Renderotica.jpg - no SKU part present
+            return None, None, None
         vendor = "RENDEROTICA"
         sku = parts[1]  # Renderotica_SKU_Name
         product_name = " ".join(parts[2:]).replace("_", " ")
@@ -155,19 +160,22 @@ def parse_filename(filename):
 # Web scraping (unchanged from the original scraper)
 # --------------------------------------------------------------------------- #
 
+# Browser-like UA for all vendor requests: Cloudflare-fronted CDNs (DAZ's
+# included) may 403 the default python-requests user agent.
+REQUEST_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+}
+
+
 def scrape_description(vendor, sku, product_name):
     """Fetches the vendor page; returns (description_text, [image_urls])."""
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-    }
-
     try:
         if vendor == "DAZ":
             url = f"https://www.daz3d.com/catalog/product/view/id/{sku}"
         else:  # Renderotica
             url = f"https://www.renderotica.com/store/sku/{sku}_"
 
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(url, headers=REQUEST_HEADERS, timeout=10)
 
         # 1. Check standard HTTP status codes
         if response.status_code != 200:
@@ -307,7 +315,7 @@ def encode_image(image_path, max_dim=DEFAULT_IMAGE_MAX_DIM, quality=DEFAULT_IMAG
 def download_and_encode_remote_image(url, max_dim=DEFAULT_IMAGE_MAX_DIM, quality=DEFAULT_IMAGE_JPEG_QUALITY):
     """Downloads an image from a URL and returns it as a validated/downscaled data URI."""
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url, headers=REQUEST_HEADERS, timeout=10)
         if response.status_code == 200:
             return image_bytes_to_data_uri(response.content, max_dim=max_dim, quality=quality)
     except Exception as e:
@@ -569,6 +577,10 @@ def process_file(conn, cfg, client, model, filename, exc=None):
     if not vendor or not sku:
         logger.info(f"  > FAILED {filename}: cannot parse vendor/SKU from filename (no override set)")
         return REASON_UNPARSEABLE
+    if not str(sku).isdigit():
+        # Both vendors use numeric SKUs; anything else is a bad filename/override.
+        logger.info(f"  > FAILED {filename}: SKU '{sku}' is not numeric (unparseable)")
+        return REASON_UNPARSEABLE
     if not prod_name:
         prod_name = os.path.splitext(filename)[0].replace("_", " ")
 
@@ -802,7 +814,12 @@ def main(argv=None):
         time.sleep(delay)
 
         logger.info(f"--- Processing {filename} ---")
-        reason = process_file(conn, cfg, client, model, filename, exc)
+        try:
+            reason = process_file(conn, cfg, client, model, filename, exc)
+        except Exception as e:
+            # Never let one bad file kill the batch: record it and move on.
+            logger.exception(f"Unexpected error processing {filename}: {type(e).__name__}: {e}")
+            reason = REASON_PROCESSING
         if reason is None:
             ok += 1
             if exc is not None:
@@ -825,7 +842,7 @@ def main(argv=None):
     logger.info(f"\nScrape complete: {ok} upserted, {failed} failed, {skipped} skipped.")
     if failed:
         logger.info(f"Re-run with --retry-log {LOG_FILE} to retry the failures.")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
