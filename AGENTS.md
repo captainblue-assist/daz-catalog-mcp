@@ -18,7 +18,7 @@ When adding a config key, update both `config.json` (local) and `config.example.
 
 - **Never fix bad or unparseable thumbnail filenames by renaming files.** Solve it in the `exceptions` table instead: `vendor_override` / `sku_override`, or `linked_to` an existing item — always keyed on the original filename.
 - Overrides live in the DB, not config.json.
-- Exception statuses: `unresolved` | `skip` | `resolved`. Stable failure reasons: `web_scrape_failed`, `unparseable_filename`, `llm_call_failed`, `llm_output_unparseable`. Table layout and workflow: SPEC.md §3.
+- Exception statuses: `unresolved` | `skip` | `resolved`. Stable failure reasons: `web_scrape_failed`, `unparseable_filename`, `llm_call_failed`, `llm_output_unparseable`, `processing_error`. Table layout and workflow: SPEC.md §3.
 - Scraper semantics: incremental and `--retry-log` runs skip rows marked `skip`; an explicit `--only FILE` still attempts the file (and honors overrides). Failures are recorded via `record_failure`, which never clobbers user-set fields; successful scrapes mark the row `resolved`.
 - Backlog queries (CLI `--report` and MCP) default to `status='unresolved'` with only `status` / `reason` filters — don't add fancier query machinery without asking.
 - Thumbnail filenames can contain spaces and apostrophes — log parsing must not assume `\S+` filenames.

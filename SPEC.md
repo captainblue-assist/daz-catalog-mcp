@@ -31,7 +31,9 @@ A queryable database of your DAZ / Renderotica 3D content, exposed to an LLM via
  master_index-new.md    ─┴─► importer (parse +      │  items           get_item()
                             normalize + upsert)     │  (+ indexes)     list_categories()
                                                     │                  stats()
-[future] scraper_app re-scrape ────────────────────┘   (upsert, idempotent)
+[DAZ/Renderotica web + vision LLM] ─► scraper.py ────────────────────┘   list_exceptions() / set_exception()
+                                                    │  exceptions
+                                                    └ (failure backlog; skip-list + overrides)
 ```
 
 - **Importer** parses the markdown blocks, normalizes the inconsistent LLM JSON, and upserts into SQLite. Idempotent — safe to re-run.
@@ -67,10 +69,26 @@ A queryable database of your DAZ / Renderotica 3D content, exposed to an LLM via
 
 > **Why no FTS5 yet?** ~4k rows is trivially fast to scan in-process (sub-10 ms). We keep Phase 1 simple and still get a *true deterministic DB lookup*. FTS5 is added later only if the corpus grows large or we want sub-millisecond candidate retrieval / easy AND semantics.
 
+### Table: `exceptions`
+Tracks thumbnail files the scraper could not catalog (or that were set aside for manual resolution). One row per **original filename**; it doubles as a skip-list and an alias store so batch runs stop retrying unresolvable files. Auto-migrated into existing DBs (`CREATE TABLE IF NOT EXISTS` in `SCHEMA`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `filename` | TEXT PK | Original thumbnail filename (same key convention as `items.filename`). |
+| `status` | TEXT | `unresolved` (needs attention) / `skip` (stop retrying — e.g. delisted or unwanted) / `resolved`. |
+| `failure_reason` | TEXT | Stable code: `web_scrape_failed`, `unparseable_filename`, `llm_call_failed`, `llm_output_unparseable`, `processing_error` (unexpected exception while processing the file). |
+| `vendor_override` | TEXT NULL | Vendor to use instead of parsing the filename (`DAZ` / `RENDEROTICA`). |
+| `sku_override` | TEXT NULL | SKU to use instead of parsing the filename. |
+| `linked_to` | TEXT NULL | Filename of an existing `items` row this file duplicates/relates to (informational). |
+| `note` | TEXT NULL | Freeform annotation ("delisted 2024", "user content"). |
+| `updated_at` | TIMESTAMP | Last change. |
+
+**Workflow.** The scraper records a failure here automatically for every failed file — but never clobbers user-set fields: new rows are inserted as `unresolved`, and re-failures only refresh `failure_reason`/`updated_at` on still-`unresolved` rows. When a filename is later cataloged successfully, its row is marked `resolved`. To resolve an entry, set `vendor_override`/`sku_override` (or annotate with `linked_to`) via the `set_exception` MCP tool or `import_catalog.set_exception()`, then re-run with `--only <filename>`. Incremental and `--retry-log` runs skip rows marked `skip`; an explicit `--only` still attempts the file. For unparseable filenames with overrides set, the product name falls back to the filename stem (underscores → spaces). A failure on an already-`resolved` file records nothing — no new backlog row is created and the existing `items` row is left as-is (a transient error or post-scrape delisting should not clobber good data); the only trace is the FAILED line in the run log.
+
 ### 3.1 Normalization rules (importer)
 The LLM JSON is inconsistent in shape, so the importer must be tolerant:
 - Strip markdown code fences; parse the `### Metadata & Attributes` block as JSON (fall back to best-effort if malformed).
-- **classification** = top-level `"Classification"`, mapped through the alias table (§3.2).
+- **classification** = top-level `"Classification"`; some vision models (e.g. Qwen) emit it under `"Category"` instead, which is accepted as an alias for `"Classification"`. Both keys are excluded from the attribute sweep so they aren't duplicated into attributes. The value is mapped through the alias table (§3.2).
 - **visual_summary** = `"Visual_Summary"`.
 - **search_keywords** = `"Search_Keywords"` → always normalize to a Python list (split comma-strings; keep lists as-is) → store as JSON array.
 - **attributes**: merge *all* of these into one flat dict: top-level attribute keys, the nested `"Attributes"` object, and bundle info (`"Bundle_Info"` / top-level `"Contains"` / `"Theme"` / `"Primary Use"`). Store merged result in `attributes_json`; flatten every value (expanding lists) into `attributes_text`.
@@ -131,7 +149,7 @@ sort by score DESC (tie-break: product_name ASC); return top `limit`.
 
 ## 6. MCP interface
 
-Server name: `daz-catalog`. Four tools (the last two are cheap and help the LLM plan queries):
+Server name: `daz-catalog`. Six tools (two cheap orientation helpers + a pair for managing the scrape-failure backlog, §3 `exceptions`):
 
 ### `search`
 ```jsonc
@@ -160,6 +178,29 @@ Returns distinct normalized categories with item counts — lets the LLM know va
 
 ### `stats`
 Total items, per-category counts, per-vendor counts. Cheap orientation tool.
+
+### `list_exceptions`
+```jsonc
+// params (all optional)
+{ "status": "unresolved",   // unresolved (default) | skip | resolved | any
+  "reason": "web_scrape_failed" }  // optional failure_reason filter
+// returns { count, exceptions: [{filename, status, failure_reason,
+//           vendor_override, sku_override, linked_to, note, updated_at}] }
+```
+The scrape-failure backlog needing attention — e.g. filenames without a parseable SKU, delisted products.
+
+### `set_exception`
+```jsonc
+{ "filename": "BS_Love_Bite...jpg",   // required; only provided fields change
+  "status": "skip",                    // unresolved | skip | resolved
+  "failure_reason": "web_scrape_failed",
+  "vendor_override": "DAZ",
+  "sku_override": "12345",
+  "linked_to": "<existing filename>",
+  "note": "delisted" }
+// returns { ok: true, filename } or { error }
+```
+Create/update a backlog entry. Typical loop: user supplies the real SKU in chat → `set_exception(filename, vendor_override=..., sku_override=...)` → re-run `scraper.py --only <filename>`.
 
 ---
 
@@ -200,6 +241,8 @@ Daz Context DB/
 }
 ```
 
+> **`thumbnail_dir`:** must point at a folder where each product's thumbnail sits directly under it, named by its catalog filename (e.g. `DAZ_3D_55815_The_Monster_Bride_HD....jpg`) — both the importer and scraper do a flat `<dir>/<filename>` lookup. In a DAZ 3D install these thumbnails live under your **`My DAZ 3D Library/Runtime/Support`** folder (nested by vendor/product), so you typically point at a flattened copy rather than that tree directly. On this server the flattened set is `C:/Users/Adam/Documents/AnythingLLM/Daz3d/Product-Thumbnails`; the live originals are under `C:\Users\Public\Documents\My DAZ 3D Library\Runtime\Support`.
+
 ---
 
 ## 9. Development phases
@@ -215,8 +258,14 @@ Build `import_catalog.py`: parse both markdown files, normalize, upsert into `ca
 Build `mcp_server.py` exposing `search`, `get_item`, `list_categories`, `stats`; register with LM Studio Bionic.
 - Done when: end-to-end "ask the LLM for a scene" works in a session.
 
-**Phase 3 — Re-scrape integration.**
-Modify `scraper_app` to **upsert into the DB** (idempotent, keyed on filename) instead of appending markdown; record `metadata_model`; support re-running with a better vision model (e.g. qwen3-27b) without duplicating rows or losing data.
+**Phase 3 — Re-scrape integration (done).**
+`scraper.py` scrapes each product's vendor page (description + gallery images) and asks a local **vision LLM** (any OpenAI-compatible server, e.g. LM Studio at `http://localhost:1234/v1`) to classify and describe it, then **upserts into the DB** — idempotent, keyed on filename — instead of appending markdown. It records which model wrote each row (`metadata_model`), so you can re-run with a better vision model (e.g. qwen3-27b) without duplicating rows or losing data. All normalization/upsert logic is reused from `import_catalog.py` (including the `"Category"`/`"Classification"` alias). Modes: default *incremental* (skip filenames already in the DB), `--force` (reprocess all), `--only FILE…`, `--retry-log PATH`, `--limit N`; progress commits per item so an interrupted run resumes cleanly.
+
+**Vision payload handling.** Every gallery image is validated and downscaled before encoding (Pillow: drop undecodable files, max dimension `image_max_dim` px default 1568, JPEG quality `image_jpeg_quality` default 85) so corrupt or huge images can't break the LLM call. Galleries with more than `max_images_per_call` images (default 10) are processed map-reduce style: one vision call per batch of `image_batch_size` images (default 8) produces a factual text description, then a final **text-only** call collates the web description + all batch descriptions into the metadata JSON using the standard prompt. A failed batch is retried once and then skipped (noted in the collation context) rather than failing the whole item. All four limits are configurable in `config.json`.
+
+**Exception backlog.** Files that fail (or are set aside) land in the `exceptions` table (§3): every failure path records a stable reason code, rows marked `skip` are excluded from incremental/`--retry-log` runs, and vendor/SKU overrides on a row take precedence over filename parsing. Successful scrapes mark the file's row `resolved`. The backlog is listed with `scraper.py --report [--status any] [--reason <code>]` or the `list_exceptions` MCP tool; entries are resolved via `set_exception` (MCP) or direct DB edits, then re-run with `--only`. Expect this to be a handful of rows per year — delisted/legacy DAZ items and filenames without vendor/SKU info.
+
+**Offline galleries.** Delisted products (store page redirects to the homepage) can't be scraped at all, so `scraper.py` supports manual material: a folder `<offline_gallery_dir>/<filename-stem>/` (default `manual_galleries/` next to scraper.py; config key `offline_gallery_dir`) containing any number of images plus an optional `description.txt`. When present, the file is processed fully offline — no network: the description text becomes the web context and the folder's images are the gallery. This is the resolution path for `web_scrape_failed` rows whose product page is gone.
 
 **Later / optional.**
 Strict-AND search tool · semantic/embedding fallback when results are empty · attribute filters (era, gender…) · additional vendors · legacy index links · thumbnail display in UI.
