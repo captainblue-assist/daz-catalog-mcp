@@ -4,6 +4,7 @@ catalog.db
 
 # Local config with machine-specific paths (commit config.example.json instead)
 config.json
+/local.md
 
 # Python
 __pycache__/

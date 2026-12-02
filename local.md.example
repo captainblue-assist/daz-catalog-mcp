@@ -1,0 +1,17 @@
+# local.md — machine-specific notes for AI agents (template)
+
+Copy this file to `local.md` in the repo root and fill in your own values. `AGENTS.md` tells agents to read it before any environment or git work. It is gitignored by design — never commit it. Delete anything that doesn't apply.
+
+## Environment (this machine)
+
+- Python interpreter: use the project venv (`<venv path>` — e.g. `.venv\Scripts\python.exe` on Windows, `.venv/bin/python` on Linux/macOS).
+- `config.json` is local-only with machine-specific paths (gitignored); never commit it. Key values to know: `thumbnail_dir`, `lm_studio_url`, `model_name`.
+- Vision LLM endpoint: `<how the scraper reaches your model, e.g. LM Studio via an OpenAI-compatible API>`.
+- The thumbnail directory is huge and slow to enumerate — check specific files by path, don't list the folder.
+- Generated/local artifacts: `catalog.db` and `*.log` are gitignored; `manual_galleries/` holds local offline-gallery content (untracked).
+
+## Git workflow
+
+- Branch naming convention: `<e.g. prefix new branch names with bionic/>`.
+- GitHub accounts / merge rules: `<who pushes, who merges, any approval constraints — e.g. "the repo requires approval from someone other than the last pusher, so do not attempt to merge your own PRs">`.
+- Commit style: keep commits scoped (code vs docs) with clear messages; verify pushed files are byte-exact against the local working copy before reporting done.
